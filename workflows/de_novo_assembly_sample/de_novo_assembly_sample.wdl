@@ -58,7 +58,7 @@ workflow de_novo_assembly_sample {
 		}
 
 		IndexData paftools_vcf = {
-			"data": zip_index_vcf.zipped_vcf, 
+			"data": zip_index_vcf.zipped_vcf,
 			"data_index": zip_index_vcf.zipped_vcf_index
 		}
 
@@ -72,7 +72,6 @@ workflow de_novo_assembly_sample {
 
 	}
 
-	
 	output {
 		Array[File] assembly_noseq_gfas = assemble_genome.assembly_noseq_gfas
 		Array[File] assembly_lowQ_beds = assemble_genome.assembly_lowQ_beds

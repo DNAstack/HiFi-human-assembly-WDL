@@ -12,6 +12,8 @@ workflow de_novo_assembly {
 
 		Array[ReferenceData] references
 
+		Int? yak_override_mem_gb
+
 		# Backend configuration
 		String backend
 		String? zones
@@ -52,6 +54,7 @@ workflow de_novo_assembly {
 				input:
 					cohort = cohort,
 					references = references,
+					yak_override_mem_gb = yak_override_mem_gb,
 					backend = backend,
 					default_runtime_attributes = default_runtime_attributes,
 					on_demand_runtime_attributes = backend_configuration.on_demand_runtime_attributes

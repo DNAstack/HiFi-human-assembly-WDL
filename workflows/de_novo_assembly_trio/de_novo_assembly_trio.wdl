@@ -15,6 +15,8 @@ workflow de_novo_assembly_trio {
 
 		Array[ReferenceData] references
 
+		Int? yak_override_mem_gb
+
 		String backend
 		RuntimeAttributes default_runtime_attributes
 		RuntimeAttributes on_demand_runtime_attributes
@@ -67,7 +69,7 @@ workflow de_novo_assembly_trio {
 				sample_id = father.sample_id,
 				reads_fastas = samtools_fasta_father.reads_fasta,
 				yak_params = yak_params,
-				mem_gb = yak_mem_gb,
+				mem_gb = select_first([yak_override_mem_gb, yak_mem_gb]),
 				runtime_attributes = default_runtime_attributes
 		}
 
@@ -76,7 +78,7 @@ workflow de_novo_assembly_trio {
 				sample_id = mother.sample_id,
 				reads_fastas = samtools_fasta_mother.reads_fasta,
 				yak_params = yak_params,
-				mem_gb = yak_mem_gb,
+				mem_gb = select_first([yak_override_mem_gb, yak_mem_gb]),
 				runtime_attributes = default_runtime_attributes
 		}
 
@@ -131,7 +133,7 @@ workflow de_novo_assembly_trio {
 				}
 
 				IndexData paftools_vcf = {
-					"data": zip_index_vcf.zipped_vcf, 
+					"data": zip_index_vcf.zipped_vcf,
 					"data_index": zip_index_vcf.zipped_vcf_index
 				}
 
