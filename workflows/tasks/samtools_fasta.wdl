@@ -5,8 +5,8 @@ version 1.0
 # Local copy of wdl-common/wdl/tasks/samtools_fasta.wdl (the submodule is shared with other workflows).
 # Differences from the original:
 #   - writes BGZF-compressed FASTA (<bam_basename>.fasta.gz, ~3x smaller); hifiasm and yak read it directly
-#   - SSD instead of HDD, with a 500 GB floor: persistent disk throughput scales with size, and on a
-#     small HDD localizing the BAM and writing the FASTA dominated the runtime
+#   - local NVMe SSD instead of HDD: on HDD, localizing the BAM and writing the FASTA dominated the runtime.
+#     Allocated in 375 GB drives (striped as RAID 0 when more than one); runs on N1, which allows any drive count
 
 import "../wdl-common/wdl/structs.wdl"
 
@@ -20,9 +20,7 @@ task samtools_fasta {
 	String bam_basename = basename(bam, ".bam")
 	Int threads = 8
 	# BAM + compressed FASTA (~0.75x BAM size for HiFi BAMs without kinetics)
-	Int min_disk_size = 500
-	Int computed_disk_size = ceil(size(bam, "GB") * 2 + 20)
-	Int disk_size = if (computed_disk_size > min_disk_size) then computed_disk_size else min_disk_size
+	Int disk_size = ceil(size(bam, "GB") * 2 + 20)
 
 	command <<<
 		set -euo pipefail
@@ -57,7 +55,7 @@ task samtools_fasta {
 		cpu: threads
 		memory: "8 GB"
 		disk: disk_size + " GB"
-		disks: "local-disk " + disk_size + " SSD"
+		disks: "local-disk " + disk_size + " LOCAL"
 		preemptible: runtime_attributes.preemptible_tries
 		maxRetries: runtime_attributes.max_retries
 		awsBatchRetryAttempts: runtime_attributes.max_retries

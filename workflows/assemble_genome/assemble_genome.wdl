@@ -152,6 +152,8 @@ task hifiasm_assemble {
 		memory: mem_gb + " GB"
 		disk: disk_size + " GB"
 		disks: "local-disk " + disk_size + " SSD"
+		# N2 (Ice Lake) rather than the default N1: hifiasm is CPU-bound and faster on newer Intel cores
+		cpuPlatform: "Intel Ice Lake"
 		preemptible: runtime_attributes.preemptible_tries
 		maxRetries: runtime_attributes.max_retries
 		awsBatchRetryAttempts: runtime_attributes.max_retries
@@ -229,7 +231,11 @@ task align_hifiasm {
 
 	Int threads = 16
 	Int mem_gb = threads * 8
-	Int disk_size = ceil((size(query_sequences, "GB") + size(reference, "GB")) * 2 + 20)
+	# Local NVMe SSD on N2: an N2 VM with 12-20 vCPUs must have 2, 4, 8, 16 or 24 local SSDs (375 GB each),
+	# so request at least 2 (750 GB); they are striped into one RAID 0 volume
+	Int min_disk_size = 750
+	Int computed_disk_size = ceil((size(query_sequences, "GB") + size(reference, "GB")) * 2 + 20)
+	Int disk_size = if (computed_disk_size > min_disk_size) then computed_disk_size else min_disk_size
 
 	command <<<
 
@@ -272,6 +278,8 @@ task align_hifiasm {
 		memory: mem_gb + " GB"
 		disk: disk_size + " GB"
 		disks: "local-disk " + disk_size + " LOCAL"
+		# N2 (Ice Lake): allows 8 GB/vCPU, so 16 vCPU / 128 GB is not padded to 20 vCPUs as on N1
+		cpuPlatform: "Intel Ice Lake"
 		preemptible: runtime_attributes.preemptible_tries
 		maxRetries: runtime_attributes.max_retries
 		awsBatchRetryAttempts: runtime_attributes.max_retries

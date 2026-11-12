@@ -280,6 +280,8 @@ task yak_count {
 		memory: mem_gb + " GB"
 		disk: disk_size + " GB"
 		disks: "local-disk " + disk_size + " SSD"
+		# N2 (Ice Lake) rather than the default N1
+		cpuPlatform: "Intel Ice Lake"
 		preemptible: runtime_attributes.preemptible_tries
 		maxRetries: runtime_attributes.max_retries
 		awsBatchRetryAttempts: runtime_attributes.max_retries
