@@ -7,7 +7,7 @@ import "../assembly_structs.wdl"
 import "../tasks/samtools_fasta.wdl" as SamtoolsFasta
 import "../assemble_genome/assemble_genome.wdl" as AssembleGenome
 import "../wdl-common/wdl/tasks/zip_index_vcf.wdl" as ZipIndexVcf
-import "../wdl-common/wdl/tasks/bcftools_stats.wdl" as BcftoolsStats
+import "../tasks/bcftools_stats.wdl" as BcftoolsStats
 
 workflow de_novo_assembly_trio {
 	input {

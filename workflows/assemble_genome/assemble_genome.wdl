@@ -115,7 +115,10 @@ task hifiasm_assemble {
 	# Sized from uncompressed FASTA (x4); gzipped FASTA is ~3x smaller, so scale it up accordingly
 	Boolean reads_gzipped = sub("~{reads_fastas[0]}", "\\.gz$", "") != "~{reads_fastas[0]}"
 	Float uncompressed_reads_gb = size(reads_fastas, "GB") * (if (reads_gzipped) then 3.5 else 1.0)
-	Int disk_size = ceil(uncompressed_reads_gb * 4 + 20)
+	# SSD throughput scales with size, so keep a 500 GB floor
+	Int min_disk_size = 500
+	Int computed_disk_size = ceil(uncompressed_reads_gb * 4 + 20)
+	Int disk_size = if (computed_disk_size > min_disk_size) then computed_disk_size else min_disk_size
 
 	command <<<
 		set -euo pipefail
@@ -148,7 +151,7 @@ task hifiasm_assemble {
 		cpu: threads
 		memory: mem_gb + " GB"
 		disk: disk_size + " GB"
-		disks: "local-disk " + disk_size + " HDD"
+		disks: "local-disk " + disk_size + " SSD"
 		preemptible: runtime_attributes.preemptible_tries
 		maxRetries: runtime_attributes.max_retries
 		awsBatchRetryAttempts: runtime_attributes.max_retries
@@ -173,16 +176,13 @@ task gfa2fa {
 
 		echo "gfatools version: $(gfatools version)"
 
-		gfatools gfa2fa \
-			~{gfa} \
-		> ~{gfa_basename}.fasta
-
 		bgzip --version
 
-		bgzip \
+		gfatools gfa2fa \
+			~{gfa} \
+		| bgzip \
 			--threads ~{threads} \
 			--stdout \
-			~{gfa_basename}.fasta \
 		> ~{gfa_basename}.fasta.gz
 
 		echo "calN50.js version: $(k8 /opt/calN50/calN50.js -v)"
@@ -207,7 +207,7 @@ task gfa2fa {
 		cpu: threads
 		memory: "4 GB"
 		disk: disk_size + " GB"
-		disks: "local-disk " + disk_size + " HDD"
+		disks: "local-disk " + disk_size + " LOCAL"
 		preemptible: runtime_attributes.preemptible_tries
 		maxRetries: runtime_attributes.max_retries
 		awsBatchRetryAttempts: runtime_attributes.max_retries
@@ -271,7 +271,7 @@ task align_hifiasm {
 		cpu: threads
 		memory: mem_gb + " GB"
 		disk: disk_size + " GB"
-		disks: "local-disk " + disk_size + " HDD"
+		disks: "local-disk " + disk_size + " LOCAL"
 		preemptible: runtime_attributes.preemptible_tries
 		maxRetries: runtime_attributes.max_retries
 		awsBatchRetryAttempts: runtime_attributes.max_retries
@@ -290,7 +290,8 @@ task merge_haps {
 	}
 
 	Int threads = 3
-	Int disk_size = 20
+	# input BAMs + merged BAM
+	Int disk_size = ceil(size(bams, "GB") * 2.5 + 20)
 	Int mem_gb = threads * 8
 	
 	command <<<
@@ -315,7 +316,7 @@ task merge_haps {
 		cpu: threads
 		memory: mem_gb + " GB"
 		disk: disk_size + " GB"
-		disks: "local-disk " + disk_size + " HDD"
+		disks: "local-disk " + disk_size + " LOCAL"
 		preemptible: runtime_attributes.preemptible_tries
 		maxRetries: runtime_attributes.max_retries
 		awsBatchRetryAttempts: runtime_attributes.max_retries
@@ -367,7 +368,7 @@ task paftools {
 		cpu: threads
 		memory: mem_gb + " GB"
 		disk: disk_size + " GB"
-		disks: "local-disk " + disk_size + " HDD"
+		disks: "local-disk " + disk_size + " LOCAL"
 		preemptible: runtime_attributes.preemptible_tries
 		maxRetries: runtime_attributes.max_retries
 		awsBatchRetryAttempts: runtime_attributes.max_retries
