@@ -4,6 +4,7 @@ import "assembly_structs.wdl"
 import "wdl-common/wdl/workflows/backend_configuration/backend_configuration.wdl" as BackendConfiguration
 import "de_novo_assembly_sample/de_novo_assembly_sample.wdl" as DeNovoAssemblySample
 import "de_novo_assembly_trio/de_novo_assembly_trio.wdl" as DeNovoAssemblyTrio
+import "tasks/organize_outputs.wdl" as OrganizeOutputs
 
 
 workflow de_novo_assembly {
@@ -22,7 +23,12 @@ workflow de_novo_assembly {
 		String? container_registry
 
 		Boolean preemptible
+
+		String? output_bucket
 	}
+
+	String workflow_name = "hifi_human_assembly"
+	String workflow_version = "1.0.2"
 
 	call BackendConfiguration.backend_configuration {
 		input:
@@ -62,6 +68,56 @@ workflow de_novo_assembly {
 		}
 	}
 
+	# Collect file outputs for copying to output_bucket
+	scatter (bam in flatten(select_all(de_novo_assembly_sample.merged_bams))) {
+		Array[String] sample_merged_bam_files = [bam.data, bam.data_index]
+	}
+	scatter (vcf in flatten(select_all(de_novo_assembly_sample.paftools_vcfs))) {
+		Array[String] sample_paftools_vcf_files = [vcf.data, vcf.data_index]
+	}
+	scatter (bam in flatten(select_first([de_novo_assembly_trio.merged_bams, []]))) {
+		Array[String] trio_merged_bam_files = [bam.data, bam.data_index]
+	}
+	scatter (vcf in flatten(select_first([de_novo_assembly_trio.paftools_vcfs, []]))) {
+		Array[String] trio_paftools_vcf_files = [vcf.data, vcf.data_index]
+	}
+
+	if (defined(output_bucket)) {
+		Map[String, Array[String]] workflow_outputs_pre_upload = {
+			"assembly_noseq_gfas": flatten(select_all(de_novo_assembly_sample.assembly_noseq_gfas)),
+			"assembly_lowQ_beds": flatten(select_all(de_novo_assembly_sample.assembly_lowQ_beds)),
+			"zipped_assembly_fastas": flatten(select_all(de_novo_assembly_sample.zipped_assembly_fastas)),
+			"assembly_stats": flatten(select_all(de_novo_assembly_sample.assembly_stats)),
+			"merged_bams": flatten(sample_merged_bam_files),
+			"paftools_vcf": flatten(sample_paftools_vcf_files),
+			"paftools_vcf_stats": flatten(select_all(de_novo_assembly_sample.paftools_vcf_stats)),
+			"trio_assembly_noseq_gfas": flatten(select_first([de_novo_assembly_trio.assembly_noseq_gfas, []])),
+			"trio_assembly_lowQ_beds": flatten(select_first([de_novo_assembly_trio.assembly_lowQ_beds, []])),
+			"trio_zipped_assembly_fastas": flatten(select_first([de_novo_assembly_trio.zipped_assembly_fastas, []])),
+			"trio_assembly_stats": flatten(select_first([de_novo_assembly_trio.assembly_stats, []])),
+			"trio_merged_asm_bams": flatten(trio_merged_bam_files),
+			"trio_paftools_vcf": flatten(trio_paftools_vcf_files),
+			"trio_paftools_vcf_stats": flatten(select_first([de_novo_assembly_trio.paftools_vcf_stats, []]))
+		} # !StringCoercion
+
+		call OrganizeOutputs.create_timestamp {
+			input:
+				runtime_attributes = backend_configuration.on_demand_runtime_attributes
+		}
+
+		call OrganizeOutputs.organize_outputs {
+			input:
+				identifier = cohort.cohort_id,
+				workflow_outputs_pre_upload = workflow_outputs_pre_upload,
+				timestamp = create_timestamp.timestamp,
+				workflow_name = workflow_name,
+				workflow_version = workflow_version,
+				output_bucket = select_first([output_bucket]),
+				backend = backend,
+				runtime_attributes = backend_configuration.on_demand_runtime_attributes
+		}
+	}
+
 	output {
 		# de_novo_assembly_sample output
 		Array[Array[File]?] assembly_noseq_gfas = de_novo_assembly_sample.assembly_noseq_gfas
@@ -84,6 +140,10 @@ workflow de_novo_assembly {
 		Array[Array[IndexData]]? trio_paftools_vcf = de_novo_assembly_trio.paftools_vcfs
 		Array[Array[File]]? trio_paftools_vcf_stats = de_novo_assembly_trio.paftools_vcf_stats
 
+		# Manifest of files copied to output_bucket
+		File? output_manifest_json = organize_outputs.output_manifest_json
+		File? output_manifest_tsv = organize_outputs.output_manifest_tsv
+
 
 	}
 
@@ -96,5 +156,6 @@ workflow de_novo_assembly {
 		aws_on_demand_queue_arn: {help: "Queue ARN for the on demand batch queue; required if backend is set to 'AWS'"}
 		container_registry: {help: "Container registry where workflow images are hosted. If left blank, PacBio's public Quay.io registry will be used."}
 		preemptible: {help: "Where possible, run tasks preemptibly"}
+		output_bucket: {help: "[OPTIONAL] Bucket to copy workflow outputs to, under <output_bucket>/<workflow_name>/<workflow_version>/<timestamp>/<cohort_id>/<output_name>/. If not specified, outputs remain in the default execution path."}
 	}
 }

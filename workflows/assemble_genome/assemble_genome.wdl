@@ -141,7 +141,7 @@ task hifiasm_assemble {
 	}
 
 	runtime {
-		docker: "~{runtime_attributes.container_registry}/hifiasm@sha256:434c2aa706fd67fa0f2f5b7c6c16eb897c736a5a17a7aae9a3501a2ee06dd405"
+		docker: "us-central1-docker.pkg.dev/workflow-resources/workflow-images/fast_hifiasm@sha256:0a40a6f7da9b6975aa31806a54cb4e73a46a0618b8b6ad654558a87843cde484"
 		cpu: threads
 		memory: mem_gb + " GB"
 		disk: disk_size + " GB"
