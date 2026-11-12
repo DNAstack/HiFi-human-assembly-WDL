@@ -112,7 +112,10 @@ task hifiasm_assemble {
 	String prefix = "~{sample_id}.asm"
 	Int threads = 48
 	Int mem_gb = threads * 6
-	Int disk_size = ceil(size(reads_fastas, "GB") * 4 + 20)
+	# Sized from uncompressed FASTA (x4); gzipped FASTA is ~3x smaller, so scale it up accordingly
+	Boolean reads_gzipped = sub("~{reads_fastas[0]}", "\\.gz$", "") != "~{reads_fastas[0]}"
+	Float uncompressed_reads_gb = size(reads_fastas, "GB") * (if (reads_gzipped) then 3.5 else 1.0)
+	Int disk_size = ceil(uncompressed_reads_gb * 4 + 20)
 
 	command <<<
 		set -euo pipefail

@@ -3,7 +3,7 @@ version 1.0
 # Assembles a single genome. This workflow is run if `Sample.run_de_novo_assembly` is set to `true`. Each sample can be independently assembled in this way.
 
 import "../assembly_structs.wdl"
-import "../wdl-common/wdl/tasks/samtools_fasta.wdl" as SamtoolsFasta
+import "../tasks/samtools_fasta.wdl" as SamtoolsFasta
 import "../assemble_genome/assemble_genome.wdl" as AssembleGenome
 import "../wdl-common/wdl/tasks/zip_index_vcf.wdl" as ZipIndexVcf
 import "../wdl-common/wdl/tasks/bcftools_stats.wdl" as BcftoolsStats

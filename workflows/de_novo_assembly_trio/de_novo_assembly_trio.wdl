@@ -4,7 +4,7 @@ version 1.0
 # This workflow will run if `Cohort.run_de_novo_assembly_trio` is set to `true`. The cohort must include at least one valid trio (child, father, and mother).
 
 import "../assembly_structs.wdl"
-import "../wdl-common/wdl/tasks/samtools_fasta.wdl" as SamtoolsFasta
+import "../tasks/samtools_fasta.wdl" as SamtoolsFasta
 import "../assemble_genome/assemble_genome.wdl" as AssembleGenome
 import "../wdl-common/wdl/tasks/zip_index_vcf.wdl" as ZipIndexVcf
 import "../wdl-common/wdl/tasks/bcftools_stats.wdl" as BcftoolsStats
@@ -37,38 +37,30 @@ workflow de_novo_assembly_trio {
 		Sample father = cohort.samples[family.father_index]
 		Sample mother = cohort.samples[family.mother_index]
 
-		scatter (movie_bam in father.movie_bams) {
-			call SamtoolsFasta.samtools_fasta as samtools_fasta_father {
-				input:
-					bam = movie_bam,
-					runtime_attributes = default_runtime_attributes
-			}
-		}
+		# Parental reads are streamed from the BAMs straight into yak (no intermediate FASTA)
 
-		scatter (movie_bam in mother.movie_bams) {
-			call SamtoolsFasta.samtools_fasta as samtools_fasta_mother {
-				input:
-					bam = movie_bam,
-					runtime_attributes = default_runtime_attributes
-			}
-		}
-
-		# if parental coverage is low (<15x), keep singleton kmers from parents and use them to bin child reads
-		# if parental coverage is high (>=15x), use bloom filter and require that a kmer occur >= 5 times in
+		# if parental coverage is low, keep singleton kmers from parents and use them to bin child reads
+		# if parental coverage is high, use bloom filter and require that a kmer occur >= 5 times in
 		#     one parent and <2 times in the other parent to be used for binning
-		# 60GB uncompressed FASTA ~= 10x coverage (this is not robust to big changes in mean read length)
-		# memory for 24 threads is 48GB with bloom filter (<=50x coverage) and 65GB without bloom filter (<=30x coverage)
-		Boolean low_depth = if ((size(samtools_fasta_father.reads_fasta, "GB") < 90) && (size(samtools_fasta_mother.reads_fasta, "GB") < 90)) then true else false
+		# The original cutoff was 90 GB of uncompressed parental FASTA. For HiFi BAMs without kinetics tags the
+		#     FASTA is ~2.2x the BAM size, so the equivalent cutoff is ~41 GB of BAM. BAMs that carry kinetics
+		#     (or other large tags) are much bigger per base, so this overestimates their depth; set
+		#     yak_override_mem_gb if needed.
+		# Observed peak memory for 24 threads: 65.6 GB without bloom filter (~43 GB BAMs); 50 GB was not enough
+		#     with the bloom filter for ~48 GB BAMs, so both default to 96 GB.
+		Boolean low_depth = if ((size(father.movie_bams, "GB") < 41) && (size(mother.movie_bams, "GB") < 41)) then true else false
 
+		Boolean yak_use_bloom_filter = !low_depth
 		String yak_params = if (low_depth) then "-b0" else "-b37"
-		Int yak_mem_gb = if (low_depth) then 70 else 50
+		Int yak_mem_gb = 96
 		String hifiasm_extra_params = if (low_depth) then "-c1 -d1" else "-c2 -d5"
 
 		call yak_count as yak_count_father {
 			input:
 				sample_id = father.sample_id,
-				reads_fastas = samtools_fasta_father.reads_fasta,
+				bams = father.movie_bams,
 				yak_params = yak_params,
+				two_pass = yak_use_bloom_filter,
 				mem_gb = select_first([yak_override_mem_gb, yak_mem_gb]),
 				runtime_attributes = default_runtime_attributes
 		}
@@ -76,8 +68,9 @@ workflow de_novo_assembly_trio {
 		call yak_count as yak_count_mother {
 			input:
 				sample_id = mother.sample_id,
-				reads_fastas = samtools_fasta_mother.reads_fasta,
+				bams = mother.movie_bams,
 				yak_params = yak_params,
+				two_pass = yak_use_bloom_filter,
 				mem_gb = select_first([yak_override_mem_gb, yak_mem_gb]),
 				runtime_attributes = default_runtime_attributes
 		}
@@ -209,27 +202,72 @@ task parse_families {
 task yak_count {
 	input {
 		String sample_id
-		Array[File] reads_fastas
+		Array[File] bams
 
 		String yak_params
+		# yak reads its input twice when the bloom filter is on (-b > 0), so a second, identical stream is needed
+		Boolean two_pass
 		Int mem_gb
 
 		RuntimeAttributes runtime_attributes
 	}
 
 	Int threads = 24
-	Int disk_size = ceil(size(reads_fastas, "GB") * 2 + 20)
+	Int samtools_threads = 8
+	# BAMs + yak output; SSD throughput scales with size, so keep a 500 GB floor
+	Int min_disk_size = 500
+	Int computed_disk_size = ceil(size(bams, "GB") * 1.5 + 80)
+	Int disk_size = if (computed_disk_size > min_disk_size) then computed_disk_size else min_disk_size
 
 	command <<<
 		set -euo pipefail
 
 		echo "yak version: $(yak version)"
+		samtools --version | head -1
 
-		yak count \
-			-t ~{threads} \
-			-o ~{sample_id}.yak \
-			~{yak_params} \
-			~{sep=' ' reads_fastas}
+		# Catch truncated BAMs up front (missing EOF block); -u allows unaligned BAMs
+		samtools quickcheck -u -v ~{sep=' ' bams}
+
+		# Write every BAM as FASTA to stdout, in order; record samtools' exit status so a
+		# failure inside the process substitution can't silently truncate yak's input.
+		# samtools 1.14 can exit 0 on a read error when run with -@ > 0, so its log is checked as well.
+		stream_fasta() {
+			local status=0
+			for bam in ~{sep=' ' bams}; do
+				samtools fasta -@ ~{samtools_threads} "$bam" 2>> samtools_fasta.log || { status=$?; break; }
+			done
+			echo "$status" >> samtools_fasta.status
+		}
+
+		n_streams=~{if two_pass then 2 else 1}
+
+		if [[ $n_streams -eq 2 ]]; then
+			yak count \
+				-t ~{threads} \
+				-o ~{sample_id}.yak \
+				~{yak_params} \
+				<(stream_fasta) \
+				<(stream_fasta)
+		else
+			yak count \
+				-t ~{threads} \
+				-o ~{sample_id}.yak \
+				~{yak_params} \
+				<(stream_fasta)
+		fi
+
+		# Wait for the stream(s) to report their exit status, then require success
+		for _ in $(seq 1 120); do
+			[[ -f samtools_fasta.status && $(wc -l < samtools_fasta.status) -ge $n_streams ]] && break
+			sleep 1
+		done
+		cat samtools_fasta.log >&2 || true
+		if [[ ! -f samtools_fasta.status || $(wc -l < samtools_fasta.status) -lt $n_streams ]] \
+			|| grep -qv '^0$' samtools_fasta.status \
+			|| grep -qE '^\[E::|Failed to read|truncated' samtools_fasta.log; then
+			echo "samtools fasta did not complete successfully for every input stream" >&2
+			exit 1
+		fi
 	>>>
 
 	output {
@@ -237,11 +275,11 @@ task yak_count {
 	}
 
 	runtime {
-		docker: "~{runtime_attributes.container_registry}/yak@sha256:45e344d9432cac713159c830a115f439c5daea3eeb732f107f608376f1ea2a6c"
+		docker: "us-central1-docker.pkg.dev/workflow-resources/workflow-images/yak_samtools@sha256:803459e84764808d9a5d784c9a3e8d6cc6e86a4f8f8a04c2845955f2a91f5747"
 		cpu: threads
 		memory: mem_gb + " GB"
 		disk: disk_size + " GB"
-		disks: "local-disk " + disk_size + " HDD"
+		disks: "local-disk " + disk_size + " SSD"
 		preemptible: runtime_attributes.preemptible_tries
 		maxRetries: runtime_attributes.max_retries
 		awsBatchRetryAttempts: runtime_attributes.max_retries
