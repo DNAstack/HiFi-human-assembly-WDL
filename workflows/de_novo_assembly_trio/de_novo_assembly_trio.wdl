@@ -16,6 +16,7 @@ workflow de_novo_assembly_trio {
 		Array[ReferenceData] references
 
 		Int? yak_override_mem_gb
+		Boolean? trio_low_depth_override
 
 		String backend
 		RuntimeAttributes default_runtime_attributes
@@ -48,7 +49,10 @@ workflow de_novo_assembly_trio {
 		#     yak_override_mem_gb if needed.
 		# Observed peak memory for 24 threads: 65.6 GB without bloom filter (~43 GB BAMs); 50 GB was not enough
 		#     with the bloom filter for ~48 GB BAMs, so both default to 96 GB.
-		Boolean low_depth = if ((size(father.movie_bams, "GB") < 41) && (size(mother.movie_bams, "GB") < 41)) then true else false
+		# The size rule assumes whole-genome BAMs. For reads restricted to part of the genome (test subsets) it
+		#     picks low-depth mode whatever the coverage, so trio_low_depth_override sets the mode explicitly.
+		Boolean low_depth_from_size = if ((size(father.movie_bams, "GB") < 41) && (size(mother.movie_bams, "GB") < 41)) then true else false
+		Boolean low_depth = select_first([trio_low_depth_override, low_depth_from_size])
 
 		Boolean yak_use_bloom_filter = !low_depth
 		String yak_params = if (low_depth) then "-b0" else "-b37"

@@ -14,6 +14,7 @@ workflow de_novo_assembly {
 		Array[ReferenceData] references
 
 		Int? yak_override_mem_gb
+		Boolean? trio_low_depth_override
 
 		# Backend configuration
 		String backend
@@ -61,6 +62,7 @@ workflow de_novo_assembly {
 					cohort = cohort,
 					references = references,
 					yak_override_mem_gb = yak_override_mem_gb,
+					trio_low_depth_override = trio_low_depth_override,
 					backend = backend,
 					default_runtime_attributes = default_runtime_attributes,
 					on_demand_runtime_attributes = backend_configuration.on_demand_runtime_attributes
@@ -150,6 +152,7 @@ workflow de_novo_assembly {
 	parameter_meta {
 		cohort: {help: "Sample information for the cohort"}
 		references: {help: "Array of Reference genome data"}
+		trio_low_depth_override: {help: "Force the trio depth mode: true = low-depth (yak -b0, hifiasm -c1 -d1), false = standard (yak -b37, hifiasm -c2 -d5). Unset = decide from parental BAM size (<41 GB = low-depth), which assumes whole-genome BAMs"}
 		backend: {help: "Backend where the workflow will be executed ['GCP', 'Azure', 'AWS', 'HPC']"}
 		zones: {help: "Zones where compute will take place; required if backend is set to 'AWS' or 'GCP'"}
 		aws_spot_queue_arn: {help: "Queue ARN for the spot batch queue; required if backend is set to 'AWS'"}
