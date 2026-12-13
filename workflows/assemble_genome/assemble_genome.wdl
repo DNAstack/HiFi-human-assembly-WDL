@@ -489,10 +489,17 @@ task merqury_qv {
 		tar -xf ~{reads_meryl}
 		reads_meryl=$(basename ~{reads_meryl} .tar)
 
+		# The image sets MERQURY only in its entrypoint, which the backend replaces
+		export MERQURY=/usr/local/share/merqury
+
 		mkdir merqury
 		cd merqury
-		OMP_NUM_THREADS=~{threads} merqury.sh "../$reads_meryl" ~{sep=' ' hap_fastas} ~{sample_id} > merqury.log 2>&1 \
-			|| { tail -n 50 merqury.log >&2; exit 1; }
+		# merqury.sh exits 0 even when a step fails, so check for the QV table; step logs are under logs/
+		OMP_NUM_THREADS=~{threads} merqury.sh "../$reads_meryl" ~{sep=' ' hap_fastas} ~{sample_id} > merqury.log 2>&1 || true
+		if [[ ! -s ~{sample_id}.qv ]]; then
+			tail -n 50 merqury.log logs/*.log >&2 || true
+			exit 1
+		fi
 		cat ~{sample_id}.qv ~{sample_id}.completeness.stats
 	>>>
 
