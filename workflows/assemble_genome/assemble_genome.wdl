@@ -536,9 +536,15 @@ task assembly_qc {
 					}'
 			)
 
-			# QV from k-mers of the assembly that are missing from the reads
-			yak qv -t ~{threads} ~{reads_yak} "$fasta" > "$hap.qv.txt"
-			qv=$(awk -F '\t' '$1 == "QV" { print $3 }' "$hap.qv.txt")
+			# QV from k-mers of the assembly that are missing from the reads. yak 0.1-r56 can abort on an
+			# internal assertion (seen on a chromosome subset); report qv as empty (warning qv<min) rather than
+			# fail the workflow on a QC step
+			qv=""
+			if yak qv -t ~{threads} ~{reads_yak} "$fasta" > "$hap.qv.txt"; then
+				qv=$(awk -F '\t' '$1 == "QV" { print $3 }' "$hap.qv.txt")
+			else
+				echo "yak qv failed for $hap" >&2
+			fi
 
 			switch_error=NA
 			hamming_error=NA
