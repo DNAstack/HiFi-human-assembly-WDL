@@ -43,11 +43,19 @@ workflow assemble_genome {
 	}
 
 
-	# Assembly QC: k-mers of the sample's own reads (for QV) and, for trio assemblies, of the parents
-	call yak_count_reads {
+	# Assembly QC: Merqury QV against the sample's own read k-mers; for trio assemblies, yak trioeval against the parents
+	call meryl_count_reads {
 		input:
 			sample_id = sample_id,
 			reads_fastas = reads_fastas,
+			runtime_attributes = default_runtime_attributes
+	}
+
+	call merqury_qv {
+		input:
+			sample_id = sample_id,
+			reads_meryl = meryl_count_reads.meryl_db,
+			hap_fastas = gfa2fa.zipped_fasta,
 			runtime_attributes = default_runtime_attributes
 	}
 
@@ -56,7 +64,7 @@ workflow assemble_genome {
 			sample_id = sample_id,
 			hap_fastas = gfa2fa.zipped_fasta,
 			hifiasm_log = hifiasm_assemble.hifiasm_log,
-			reads_yak = yak_count_reads.yak,
+			merqury_qv_txt = merqury_qv.qv,
 			father_yak = father_yak,
 			mother_yak = mother_yak,
 			runtime_attributes = default_runtime_attributes
@@ -100,6 +108,7 @@ workflow assemble_genome {
 		Array[File] assembly_stats = gfa2fa.assembly_stats
 		File hifiasm_log = hifiasm_assemble.hifiasm_log
 		File assembly_qc_tsv = assembly_qc.qc_tsv
+		File merqury_completeness = merqury_qv.completeness
 		Array[IndexData] asm_bams = flatten(sample_aligned_bam)
 		Array[IndexData] merged_bams = merge_haps.merged_bam
 		Array[Pair[ReferenceData,IndexData]] alignments = flatten(align_data)
@@ -413,9 +422,8 @@ task paftools {
 	}
 }
 
-# Count the k-mers of a sample's reads, for assembly QV. -b37 (Bloom filter) drops singleton k-mers,
-# which are mostly sequencing errors; yak then reads the input twice, so it is given the same file twice.
-task yak_count_reads {
+# Count the k-mers (k=21, Merqury's choice for a human genome) of a sample's reads, for assembly QV
+task meryl_count_reads {
 	input {
 		String sample_id
 		Array[File] reads_fastas
@@ -423,48 +431,82 @@ task yak_count_reads {
 		RuntimeAttributes runtime_attributes
 	}
 
-	Int threads = 24
-	# Observed peak for whole-genome parental reads with the Bloom filter is under 96 GB (see yak_count in the trio workflow)
-	Int mem_gb = 96
-	Int disk_size = ceil(size(reads_fastas, "GB") * 2.2 + 50)
+	Int threads = 32
+	Int mem_gb = 64
+	Int disk_size = ceil(size(reads_fastas, "GB") * 2 + 100)
 
 	command <<<
 		set -euo pipefail
 
-		echo "yak version: $(yak version)"
+		meryl --version 2>&1 | head -n 1
 
-		reads_fastas=(~{sep=' ' reads_fastas})
-		if [[ ${#reads_fastas[@]} -eq 1 ]]; then
-			reads="${reads_fastas[0]}"
-		else
-			# Concatenated gzip files are one valid gzip stream
-			cat "${reads_fastas[@]}" > reads.fasta.gz
-			reads=reads.fasta.gz
-		fi
+		meryl count \
+			k=21 \
+			threads=~{threads} \
+			memory=~{mem_gb - 8} \
+			~{sep=' ' reads_fastas} \
+			output ~{sample_id}.meryl
 
-		yak count \
-			-k 31 \
-			-b 37 \
-			-t ~{threads} \
-			-o ~{sample_id}.reads.yak \
-			"$reads" \
-			"$reads"
-
-		rm -f reads.fasta.gz
+		tar -cf ~{sample_id}.meryl.tar ~{sample_id}.meryl
 	>>>
 
 	output {
-		File yak = "~{sample_id}.reads.yak"
+		File meryl_db = "~{sample_id}.meryl.tar"
 	}
 
 	runtime {
-		docker: "~{runtime_attributes.container_registry}/yak_samtools@sha256:803459e84764808d9a5d784c9a3e8d6cc6e86a4f8f8a04c2845955f2a91f5747"
+		docker: "~{runtime_attributes.container_registry}/merqury@sha256:9be67fe75aca872430717524c9470ce0eb9c2b4ce299e0ddee6cadc28dc2e6a6"  # merqury:1.4.1--hdfd78af_1 (bioconda)
 		cpu: threads
 		memory: mem_gb + " GB"
 		disk: disk_size + " GB"
 		disks: "local-disk " + disk_size + " SSD"
-		# N2 (Ice Lake) rather than the default N1
-		cpuPlatform: "Intel Ice Lake"
+		preemptible: runtime_attributes.preemptible_tries
+		maxRetries: runtime_attributes.max_retries
+		awsBatchRetryAttempts: runtime_attributes.max_retries
+		queueArn: runtime_attributes.queue_arn
+		zones: runtime_attributes.zones
+	}
+}
+
+# Merqury consensus QV of each haplotype (and both together) from assembly k-mers missing from the reads
+task merqury_qv {
+	input {
+		String sample_id
+		File reads_meryl
+		Array[File] hap_fastas
+
+		RuntimeAttributes runtime_attributes
+	}
+
+	Int threads = 16
+	Int mem_gb = 64
+	# read k-mer database, its extraction, and Merqury's per-assembly databases
+	Int disk_size = ceil(size(reads_meryl, "GB") * 5 + size(hap_fastas, "GB") * 4 + 50)
+
+	command <<<
+		set -euo pipefail
+
+		tar -xf ~{reads_meryl}
+		reads_meryl=$(basename ~{reads_meryl} .tar)
+
+		mkdir merqury
+		cd merqury
+		OMP_NUM_THREADS=~{threads} merqury.sh "../$reads_meryl" ~{sep=' ' hap_fastas} ~{sample_id} > merqury.log 2>&1 \
+			|| { tail -n 50 merqury.log >&2; exit 1; }
+		cat ~{sample_id}.qv ~{sample_id}.completeness.stats
+	>>>
+
+	output {
+		File qv = "merqury/~{sample_id}.qv"
+		File completeness = "merqury/~{sample_id}.completeness.stats"
+	}
+
+	runtime {
+		docker: "~{runtime_attributes.container_registry}/merqury@sha256:9be67fe75aca872430717524c9470ce0eb9c2b4ce299e0ddee6cadc28dc2e6a6"  # merqury:1.4.1--hdfd78af_1 (bioconda)
+		cpu: threads
+		memory: mem_gb + " GB"
+		disk: disk_size + " GB"
+		disks: "local-disk " + disk_size + " SSD"
 		preemptible: runtime_attributes.preemptible_tries
 		maxRetries: runtime_attributes.max_retries
 		awsBatchRetryAttempts: runtime_attributes.max_retries
@@ -475,7 +517,7 @@ task yak_count_reads {
 
 # Per-haplotype assembly QC, one TSV row per haplotype:
 #   contigs, total_length, n50     from the FASTA index
-#   qv                             yak qv against the sample's read k-mers
+#   qv                             Merqury QV against the sample's read k-mers
 #   switch_error, hamming_error    yak trioeval against the parental k-mers (trio assemblies only; NA otherwise)
 #   read_kmer_peak                 hifiasm's homozygous k-mer coverage peak (about the read depth)
 #   hifiasm_error_lines            lines of hifiasm's log that start with ERROR (e.g. ERROR-purge)
@@ -486,7 +528,7 @@ task assembly_qc {
 		String sample_id
 		Array[File] hap_fastas
 		File hifiasm_log
-		File reads_yak
+		File merqury_qv_txt
 
 		File? father_yak
 		File? mother_yak
@@ -504,15 +546,16 @@ task assembly_qc {
 	}
 
 	Int threads = 16
-	# yak qv and yak trioeval load the k-mer tables (one or two at a time) into memory
-	Int mem_gb = ceil((size(reads_yak, "GB") + size(father_yak, "GB") + size(mother_yak, "GB")) * 1.2 + 16)
-	Int disk_size = ceil((size(reads_yak, "GB") + size(father_yak, "GB") + size(mother_yak, "GB") + size(hap_fastas, "GB")) * 1.5 + 20)
+	# yak trioeval loads both parental k-mer tables into memory
+	Int mem_gb = ceil((size(father_yak, "GB") + size(mother_yak, "GB")) * 1.2 + 16)
+	Int disk_size = ceil((size(father_yak, "GB") + size(mother_yak, "GB") + size(hap_fastas, "GB")) * 1.5 + 20)
 
 	command <<<
 		set -euo pipefail
 
 		echo "yak version: $(yak version)"
 		samtools --version | head -1
+		cat ~{merqury_qv_txt}
 
 		read_kmer_peak=$(sed -n 's/.*peak_hom: \([0-9]*\);.*/\1/p' ~{hifiasm_log} | tail -n 1)
 		read_kmer_peak=${read_kmer_peak:-NA}
@@ -536,15 +579,8 @@ task assembly_qc {
 					}'
 			)
 
-			# QV from k-mers of the assembly that are missing from the reads. yak 0.1-r56 can abort on an
-			# internal assertion (seen on a chromosome subset); report qv as empty (warning qv<min) rather than
-			# fail the workflow on a QC step
-			qv=""
-			if yak qv -t ~{threads} ~{reads_yak} "$fasta" > "$hap.qv.txt"; then
-				qv=$(awk -F '\t' '$1 == "QV" { print $3 }' "$hap.qv.txt")
-			else
-				echo "yak qv failed for $hap" >&2
-			fi
+			# Merqury names each assembly after its FASTA (minus .fasta.gz); column 4 is the QV
+			qv=$(awk -F '\t' -v hap="$hap" 'index($1, "." hap ".") { print $4 }' ~{merqury_qv_txt})
 
 			switch_error=NA
 			hamming_error=NA
