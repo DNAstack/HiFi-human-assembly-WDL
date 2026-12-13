@@ -281,6 +281,9 @@ task align_hifiasm {
 
 		samtools --version
 
+		# Failure test only: minimap2 stops after 2000 SAM lines and exits 137, as if killed mid-stream
+		minimap2() { command minimap2 "$@" | head -n 2000; return 137; }
+
 		minimap2 \
 			-t ~{threads - 4} \
 			-L \
