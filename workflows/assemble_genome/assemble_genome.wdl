@@ -182,7 +182,7 @@ task hifiasm_assemble {
 	}
 
 	runtime {
-		docker: "~{runtime_attributes.container_registry}/fast_hifiasm@sha256:3cbdd7659b60fd64e5ac10be42b98dd0b99ad14cdf830ea42a64ff9f90f652c7"  # docker/fast_hifiasm/Dockerfile
+		docker: "~{runtime_attributes.container_registry}/hifiasm@sha256:5dc4c88cabceb56445f44e785dae252e13fb8131e9bde54028bfb4102a3f424d"  # stock hifiasm 0.25.0 (bioconda), comparison only
 		cpu: threads
 		memory: mem_gb + " GB"
 		disk: disk_size + " GB"
