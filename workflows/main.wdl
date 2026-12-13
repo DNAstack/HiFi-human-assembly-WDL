@@ -90,6 +90,8 @@ workflow de_novo_assembly {
 			"assembly_lowQ_beds": flatten(select_all(de_novo_assembly_sample.assembly_lowQ_beds)),
 			"zipped_assembly_fastas": flatten(select_all(de_novo_assembly_sample.zipped_assembly_fastas)),
 			"assembly_stats": flatten(select_all(de_novo_assembly_sample.assembly_stats)),
+			"hifiasm_logs": select_all(de_novo_assembly_sample.hifiasm_log),
+			"assembly_qc": select_all(de_novo_assembly_sample.assembly_qc),
 			"merged_bams": flatten(sample_merged_bam_files),
 			"paftools_vcf": flatten(sample_paftools_vcf_files),
 			"paftools_vcf_stats": flatten(select_all(de_novo_assembly_sample.paftools_vcf_stats)),
@@ -97,6 +99,8 @@ workflow de_novo_assembly {
 			"trio_assembly_lowQ_beds": flatten(select_first([de_novo_assembly_trio.assembly_lowQ_beds, []])),
 			"trio_zipped_assembly_fastas": flatten(select_first([de_novo_assembly_trio.zipped_assembly_fastas, []])),
 			"trio_assembly_stats": flatten(select_first([de_novo_assembly_trio.assembly_stats, []])),
+			"trio_hifiasm_logs": select_first([de_novo_assembly_trio.hifiasm_logs, []]),
+			"trio_assembly_qc": select_first([de_novo_assembly_trio.assembly_qc, []]),
 			"trio_merged_asm_bams": flatten(trio_merged_bam_files),
 			"trio_paftools_vcf": flatten(trio_paftools_vcf_files),
 			"trio_paftools_vcf_stats": flatten(select_first([de_novo_assembly_trio.paftools_vcf_stats, []]))
@@ -126,6 +130,8 @@ workflow de_novo_assembly {
 		Array[Array[File]?] assembly_lowQ_beds = de_novo_assembly_sample.assembly_lowQ_beds
 		Array[Array[File]?] zipped_assembly_fastas = de_novo_assembly_sample.zipped_assembly_fastas
 		Array[Array[File]?] assembly_stats = de_novo_assembly_sample.assembly_stats
+		Array[File?] hifiasm_logs = de_novo_assembly_sample.hifiasm_log
+		Array[File?] assembly_qc = de_novo_assembly_sample.assembly_qc
 
 		Array[Array[IndexData]?] merged_bams = de_novo_assembly_sample.merged_bams
 		Array[Array[IndexData]?] paftools_vcf = de_novo_assembly_sample.paftools_vcfs
@@ -137,6 +143,8 @@ workflow de_novo_assembly {
 		Array[Array[File]]? trio_assembly_lowQ_beds = de_novo_assembly_trio.assembly_lowQ_beds
 		Array[Array[File]]? trio_zipped_assembly_fastas = de_novo_assembly_trio.zipped_assembly_fastas
 		Array[Array[File]]? trio_assembly_stats = de_novo_assembly_trio.assembly_stats
+		Array[File]? trio_hifiasm_logs = de_novo_assembly_trio.hifiasm_logs
+		Array[File]? trio_assembly_qc = de_novo_assembly_trio.assembly_qc
 		Array[Array[IndexData]]? trio_merged_asm_bams = de_novo_assembly_trio.merged_bams
 
 		Array[Array[IndexData]]? trio_paftools_vcf = de_novo_assembly_trio.paftools_vcfs
@@ -157,7 +165,7 @@ workflow de_novo_assembly {
 		zones: {help: "Zones where compute will take place; required if backend is set to 'AWS' or 'GCP'"}
 		aws_spot_queue_arn: {help: "Queue ARN for the spot batch queue; required if backend is set to 'AWS'"}
 		aws_on_demand_queue_arn: {help: "Queue ARN for the on demand batch queue; required if backend is set to 'AWS'"}
-		container_registry: {help: "Container registry where workflow images are hosted. If left blank, PacBio's public Quay.io registry will be used."}
+		container_registry: {help: "Container registry where workflow images are hosted, e.g. northamerica-northeast2-docker.pkg.dev/workflow-resources/workflow-images. Every task image is taken from it by digest. If left blank, PacBio's public Quay.io registry is used, which lacks the fast_hifiasm, yak_samtools and sv-merge-tools images."}
 		preemptible: {help: "Where possible, run tasks preemptibly"}
 		output_bucket: {help: "[OPTIONAL] Bucket to copy workflow outputs to, under <output_bucket>/<workflow_name>/<workflow_version>/<timestamp>/<cohort_id>/<output_name>/. If not specified, outputs remain in the default execution path."}
 	}

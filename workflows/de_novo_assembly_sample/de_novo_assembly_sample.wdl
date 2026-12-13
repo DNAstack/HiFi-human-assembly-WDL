@@ -77,6 +77,8 @@ workflow de_novo_assembly_sample {
 		Array[File] assembly_lowQ_beds = assemble_genome.assembly_lowQ_beds
 		Array[File] zipped_assembly_fastas = assemble_genome.zipped_assembly_fastas
 		Array[File] assembly_stats = assemble_genome.assembly_stats
+		File hifiasm_log = assemble_genome.hifiasm_log
+		File assembly_qc = assemble_genome.assembly_qc_tsv
 		Array[IndexData] merged_bams = assemble_genome.merged_bams
 
 		Array[IndexData] paftools_vcfs = paftools_vcf
