@@ -153,6 +153,10 @@ workflow de_novo_assembly_trio {
 		Array[Array[File]] assembly_lowQ_beds = flatten(assemble_genome.assembly_lowQ_beds)
 		Array[Array[File]] zipped_assembly_fastas = flatten(assemble_genome.zipped_assembly_fastas)
 		Array[Array[File]] assembly_stats = flatten(assemble_genome.assembly_stats)
+		Array[File] hifiasm_logs = flatten(assemble_genome.hifiasm_log)
+		Array[File] assembly_qc = flatten(assemble_genome.assembly_qc_tsv)
+		Array[File] merqury_qvs = flatten(assemble_genome.merqury_qv_table)
+		Array[File] merqury_logs = flatten(assemble_genome.merqury_log)
 
 		Array[Array[IndexData]] merged_bams = flatten(assemble_genome.merged_bams)
 		Array[Array[IndexData]] paftools_vcfs = flatten(paftools_vcf)
@@ -279,7 +283,7 @@ task yak_count {
 	}
 
 	runtime {
-		docker: "us-central1-docker.pkg.dev/workflow-resources/workflow-images/yak_samtools@sha256:803459e84764808d9a5d784c9a3e8d6cc6e86a4f8f8a04c2845955f2a91f5747"
+		docker: "~{runtime_attributes.container_registry}/yak_samtools@sha256:803459e84764808d9a5d784c9a3e8d6cc6e86a4f8f8a04c2845955f2a91f5747"
 		cpu: threads
 		memory: mem_gb + " GB"
 		disk: disk_size + " GB"
