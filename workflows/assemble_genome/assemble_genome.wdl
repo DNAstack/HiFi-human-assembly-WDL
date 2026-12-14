@@ -440,6 +440,8 @@ task meryl_count_reads {
 		set -uo pipefail
 
 		: > ~{sample_id}.meryl.tar
+		# Failure test only: meryl fails before counting
+		echo "forced meryl failure" >&2; exit 1
 		meryl --version 2>&1 | head -n 1 || true
 
 		if ! meryl count \
@@ -585,6 +587,8 @@ task assembly_qc {
 
 		: > ~{sample_id}.assembly_qc.tsv
 		echo "yak version: $(yak version)"
+		# Failure test only: yak trioeval fails
+		yak() { if [[ "$1" == trioeval ]]; then echo "forced trioeval failure" >&2; return 1; fi; command yak "$@"; }
 		samtools --version | head -1
 		cat ~{merqury_qv_txt}
 
