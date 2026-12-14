@@ -79,6 +79,8 @@ workflow de_novo_assembly_sample {
 		Array[File] assembly_stats = assemble_genome.assembly_stats
 		File hifiasm_log = assemble_genome.hifiasm_log
 		File assembly_qc = assemble_genome.assembly_qc_tsv
+		File merqury_qv = assemble_genome.merqury_qv_table
+		File merqury_log = assemble_genome.merqury_log
 		Array[IndexData] merged_bams = assemble_genome.merged_bams
 
 		Array[IndexData] paftools_vcfs = paftools_vcf

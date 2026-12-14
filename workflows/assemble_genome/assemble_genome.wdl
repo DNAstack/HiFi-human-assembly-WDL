@@ -108,7 +108,9 @@ workflow assemble_genome {
 		Array[File] assembly_stats = gfa2fa.assembly_stats
 		File hifiasm_log = hifiasm_assemble.hifiasm_log
 		File assembly_qc_tsv = assembly_qc.qc_tsv
+		File merqury_qv_table = merqury_qv.qv
 		File merqury_completeness = merqury_qv.completeness
+		File merqury_log = merqury_qv.log
 		Array[IndexData] asm_bams = flatten(sample_aligned_bam)
 		Array[IndexData] merged_bams = merge_haps.merged_bam
 		Array[Pair[ReferenceData,IndexData]] alignments = flatten(align_data)

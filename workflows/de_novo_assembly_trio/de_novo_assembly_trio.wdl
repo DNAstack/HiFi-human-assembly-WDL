@@ -155,6 +155,8 @@ workflow de_novo_assembly_trio {
 		Array[Array[File]] assembly_stats = flatten(assemble_genome.assembly_stats)
 		Array[File] hifiasm_logs = flatten(assemble_genome.hifiasm_log)
 		Array[File] assembly_qc = flatten(assemble_genome.assembly_qc_tsv)
+		Array[File] merqury_qvs = flatten(assemble_genome.merqury_qv_table)
+		Array[File] merqury_logs = flatten(assemble_genome.merqury_log)
 
 		Array[Array[IndexData]] merged_bams = flatten(assemble_genome.merged_bams)
 		Array[Array[IndexData]] paftools_vcfs = flatten(paftools_vcf)
