@@ -29,7 +29,7 @@ workflow de_novo_assembly {
 	}
 
 	String workflow_name = "hifi_human_assembly"
-	String workflow_version = "1.0.3"
+	String workflow_version = "1.0.5"
 
 	call BackendConfiguration.backend_configuration {
 		input:
