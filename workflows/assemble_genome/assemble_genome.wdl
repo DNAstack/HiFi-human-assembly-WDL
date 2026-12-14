@@ -435,19 +435,23 @@ task meryl_count_reads {
 	Int mem_gb = 64
 	Int disk_size = ceil(size(reads_fastas, "GB") * 2 + 100)
 
+	# QC must not fail the run: on failure the archive is left empty, and merqury_qv then reports no QV
 	command <<<
-		set -euo pipefail
+		set -uo pipefail
 
-		meryl --version 2>&1 | head -n 1
+		: > ~{sample_id}.meryl.tar
+		meryl --version 2>&1 | head -n 1 || true
 
-		meryl count \
-			k=21 \
-			threads=~{threads} \
-			memory=~{mem_gb - 8} \
-			~{sep=' ' reads_fastas} \
-			output ~{sample_id}.meryl
-
-		tar -cf ~{sample_id}.meryl.tar ~{sample_id}.meryl
+		if ! meryl count \
+				k=21 \
+				threads=~{threads} \
+				memory=~{mem_gb - 8} \
+				~{sep=' ' reads_fastas} \
+				output ~{sample_id}.meryl \
+			|| ! tar -cf ~{sample_id}.meryl.tar ~{sample_id}.meryl; then
+			echo "meryl count failed; QV will not be computed" >&2
+			: > ~{sample_id}.meryl.tar
+		fi
 	>>>
 
 	output {
@@ -465,6 +469,8 @@ task meryl_count_reads {
 		awsBatchRetryAttempts: runtime_attributes.max_retries
 		queueArn: runtime_attributes.queue_arn
 		zones: runtime_attributes.zones
+		# QC must not fail the run; a failed step shows up in the QC table instead
+		continueOnReturnCode: true
 	}
 }
 
@@ -483,29 +489,43 @@ task merqury_qv {
 	# read k-mer database, its extraction, and Merqury's per-assembly databases
 	Int disk_size = ceil(size(reads_meryl, "GB") * 5 + size(hap_fastas, "GB") * 4 + 50)
 
+	# QC must not fail the run: on failure the QV table is left empty (assembly_qc records the QV as not computed)
 	command <<<
-		set -euo pipefail
+		set -uo pipefail
 
-		tar -xf ~{reads_meryl}
-		reads_meryl=$(basename ~{reads_meryl} .tar)
+		: > ~{sample_id}.merqury.qv
+		: > ~{sample_id}.merqury.completeness.stats
+		: > ~{sample_id}.merqury.log
 
 		# The image sets MERQURY only in its entrypoint, which the backend replaces
 		export MERQURY=/usr/local/share/merqury
 
+		reads_meryl=$(basename ~{reads_meryl} .tar)
 		mkdir merqury
-		cd merqury
-		# merqury.sh exits 0 even when a step fails, so check for the QV table; step logs are under logs/
-		OMP_NUM_THREADS=~{threads} merqury.sh "../$reads_meryl" ~{sep=' ' hap_fastas} ~{sample_id} > merqury.log 2>&1 || true
-		if [[ ! -s ~{sample_id}.qv ]]; then
-			tail -n 50 merqury.log logs/*.log >&2 || true
-			exit 1
+		if [[ -s ~{reads_meryl} ]]; then
+			tar -xf ~{reads_meryl} \
+				&& (cd merqury && OMP_NUM_THREADS=~{threads} merqury.sh "../$reads_meryl" ~{sep=' ' hap_fastas} ~{sample_id} > merqury.log 2>&1)
+		else
+			echo "No read k-mer database (meryl count failed)" > merqury/merqury.log
 		fi
-		cat ~{sample_id}.qv ~{sample_id}.completeness.stats
+		cat merqury/merqury.log merqury/logs/*.log >> ~{sample_id}.merqury.log 2> /dev/null
+
+		# merqury.sh can exit 0 when a step fails, so look for the QV table itself
+		if [[ -s merqury/~{sample_id}.qv ]]; then
+			cp merqury/~{sample_id}.qv ~{sample_id}.merqury.qv
+			cp merqury/~{sample_id}.completeness.stats ~{sample_id}.merqury.completeness.stats
+		else
+			echo "Merqury wrote no QV table; QV not computed. End of its logs:" >&2
+			tail -n 50 ~{sample_id}.merqury.log >&2
+		fi
+		cat ~{sample_id}.merqury.qv
+		exit 0
 	>>>
 
 	output {
-		File qv = "merqury/~{sample_id}.qv"
-		File completeness = "merqury/~{sample_id}.completeness.stats"
+		File qv = "~{sample_id}.merqury.qv"
+		File completeness = "~{sample_id}.merqury.completeness.stats"
+		File log = "~{sample_id}.merqury.log"
 	}
 
 	runtime {
@@ -519,6 +539,8 @@ task merqury_qv {
 		awsBatchRetryAttempts: runtime_attributes.max_retries
 		queueArn: runtime_attributes.queue_arn
 		zones: runtime_attributes.zones
+		# QC must not fail the run; a failed step shows up in the QC table instead
+		continueOnReturnCode: true
 	}
 }
 
@@ -526,6 +548,7 @@ task merqury_qv {
 #   contigs, total_length, n50     from the FASTA index
 #   qv                             Merqury QV against the sample's read k-mers
 #   switch_error, hamming_error    yak trioeval against the parental k-mers (trio assemblies only; NA otherwise)
+#                                  A QC step that fails leaves its values as not_computed, with a warning; it does not fail the run.
 #   read_kmer_peak                 hifiasm's homozygous k-mer coverage peak (about the read depth)
 #   hifiasm_error_lines            lines of hifiasm's log that start with ERROR (e.g. ERROR-purge)
 #   warnings                       the thresholds below that the haplotype misses. The size thresholds assume a
@@ -560,6 +583,7 @@ task assembly_qc {
 	command <<<
 		set -euo pipefail
 
+		: > ~{sample_id}.assembly_qc.tsv
 		echo "yak version: $(yak version)"
 		samtools --version | head -1
 		cat ~{merqury_qv_txt}
@@ -587,14 +611,23 @@ task assembly_qc {
 			)
 
 			# Merqury names each assembly after its FASTA (minus .fasta.gz); column 4 is the QV
+			# (the table is empty when Merqury failed)
 			qv=$(awk -F '\t' -v hap="$hap" 'index($1, "." hap ".") { print $4 }' ~{merqury_qv_txt})
+			qv=${qv:-not_computed}
 
 			switch_error=NA
 			hamming_error=NA
 			if [[ -n "~{father_yak}" && -n "~{mother_yak}" ]]; then
-				yak trioeval -t ~{threads} ~{father_yak} ~{mother_yak} "$fasta" > "$hap.trioeval.txt"
-				switch_error=$(awk -F '\t' '$1 == "W" { print $4 }' "$hap.trioeval.txt")
-				hamming_error=$(awk -F '\t' '$1 == "H" { print $4 }' "$hap.trioeval.txt")
+				switch_error=""
+				hamming_error=""
+				if yak trioeval -t ~{threads} ~{father_yak} ~{mother_yak} "$fasta" > "$hap.trioeval.txt"; then
+					switch_error=$(awk -F '\t' '$1 == "W" { print $4 }' "$hap.trioeval.txt")
+					hamming_error=$(awk -F '\t' '$1 == "H" { print $4 }' "$hap.trioeval.txt")
+				else
+					echo "yak trioeval failed for $hap; switch and hamming errors not computed" >&2
+				fi
+				switch_error=${switch_error:-not_computed}
+				hamming_error=${hamming_error:-not_computed}
 			fi
 
 			warnings=$(awk \
@@ -608,9 +641,12 @@ task assembly_qc {
 					if (total < ~{min_total_length_gb} * 1e9) w = w ",total_length<~{min_total_length_gb}Gb"
 					if (total > ~{max_total_length_gb} * 1e9) w = w ",total_length>~{max_total_length_gb}Gb"
 					if (n50 < ~{min_n50_mb} * 1e6) w = w ",n50<~{min_n50_mb}Mb"
-					if (qv == "" || qv < ~{min_qv}) w = w ",qv<~{min_qv}"
-					if (sw != "NA" && (sw == "" || sw > ~{max_switch_error})) w = w ",switch_error>~{max_switch_error}"
-					if (ham != "NA" && (ham == "" || ham > ~{max_hamming_error})) w = w ",hamming_error>~{max_hamming_error}"
+					if (qv == "not_computed") w = w ",qv_not_computed"
+					else if (qv < ~{min_qv}) w = w ",qv<~{min_qv}"
+					if (sw == "not_computed") w = w ",switch_error_not_computed"
+					else if (sw != "NA" && sw > ~{max_switch_error}) w = w ",switch_error>~{max_switch_error}"
+					if (ham == "not_computed") w = w ",hamming_error_not_computed"
+					else if (ham != "NA" && ham > ~{max_hamming_error}) w = w ",hamming_error>~{max_hamming_error}"
 					print (w == "" ? "none" : substr(w, 2))
 				}')
 
@@ -638,5 +674,7 @@ task assembly_qc {
 		awsBatchRetryAttempts: runtime_attributes.max_retries
 		queueArn: runtime_attributes.queue_arn
 		zones: runtime_attributes.zones
+		# QC must not fail the run; a failed step shows up in the QC table instead
+		continueOnReturnCode: true
 	}
 }
